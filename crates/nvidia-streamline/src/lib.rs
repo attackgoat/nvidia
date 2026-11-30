@@ -593,6 +593,9 @@ impl Streamline {
     /// Devices must be created through this instance so the interposer observes their creation;
     /// this does not register externally created devices.
     ///
+    /// vk-graph imports the API version requested in the application info. Missing application
+    /// info or a zero API version means Vulkan 1.0, which vk-graph cannot import.
+    ///
     /// # Safety
     ///
     /// `create_info` must satisfy Vulkan's instance creation requirements. Every reachable
@@ -609,7 +612,8 @@ impl Streamline {
     /// # Errors
     ///
     /// Returns an error if a proxy already exists, the backend is unavailable,
-    /// the context is shut down, or loading, creating, or importing the instance fails.
+    /// the context is shut down, the requested API version is unsupported, or loading,
+    /// creating, or importing the instance fails.
     #[cfg(all(target_os = "windows", feature = "vk-graph"))]
     pub unsafe fn create_proxy_vulkan_instance(
         &mut self,

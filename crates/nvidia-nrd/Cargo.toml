@@ -22,7 +22,7 @@ vk-graph = ["dep:vk-graph"]
 
 [dependencies]
 anyhow.workspace = true
-ash = { version = "0.38", default-features = false }
+ash.workspace = true
 log.workspace = true
 vk-graph = { workspace = true, optional = true }
 

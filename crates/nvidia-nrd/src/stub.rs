@@ -16,7 +16,7 @@ impl Nrd {
     ///
     /// # Safety
     ///
-    /// The queue family, enabled extensions, and synchronization must satisfy
+    /// The queue family, enabled extensions and features, and synchronization must satisfy
     /// [`Self::from_raw`]. Device ownership does not establish these requirements.
     #[cfg(feature = "vk-graph")]
     pub unsafe fn new(_: &Device, _: u32) -> anyhow::Result<Self> {
@@ -34,9 +34,9 @@ impl Nrd {
     /// valid until [`Self::shutdown`] returns. `queue_family_index` must identify a graphics
     /// and compute capable family with queue 0 created on the device; command buffers passed
     /// to [`Self::evaluate`] must belong to that family. The caller must externally synchronize
-    /// queue access and NRD work. `api_version` must be standard Vulkan 1.3 or later,
-    /// enabled for the instance and supported by the device. Enable the extensions and
-    /// device features documented in [`Self::required_device_extensions`].
+    /// queue access and NRD work. Pass the lower of the instance and physical-device API
+    /// versions as `api_version`. It must be standard Vulkan 1.3 or later. Enable the extensions
+    /// and device features documented in [`Self::required_device_extensions`].
     /// Complete all NRD GPU work before resolution changes or shutdown, and call
     /// shutdown before destroying the device or instance. Dropping alone leaks the native context.
     pub unsafe fn from_raw(

@@ -1,5 +1,5 @@
 #[cfg(feature = "vk-graph")]
-use vk_graph::driver::instance::Instance;
+use vk_graph::driver::instance::{ApiVersion, Instance};
 use {
     crate::{DlssRrFrameConstants, DlssRrQuality, DlssRrResources, ffi},
     anyhow::{Context as _, Result, anyhow, ensure},
@@ -283,18 +283,24 @@ impl Context {
         interposer_path: &Path,
         create_info: &vk::InstanceCreateInfo<'_>,
     ) -> Result<(Instance, ProxyOwner)> {
+        // The caller guarantees that the application info, if present, is valid.
+        let application_info = unsafe { create_info.p_application_info.as_ref() };
+        let api_version = match application_info {
+            Some(info) if info.api_version != 0 => info.api_version,
+            _ => vk::API_VERSION_1_0,
+        };
+        let api_version = ApiVersion::try_parse_vk_api_version(api_version)
+            .context("reading the api version for the streamline vulkan instance")?;
+
         let mut owner = unsafe { self.create_proxy_ash_instance(interposer_path, create_info)? };
 
-        let instance =
-            match Instance::try_from_entry(owner.entry().clone(), owner.instance().handle()) {
-                Ok(instance) => instance,
-                Err(error) => {
-                    owner.destroy();
-
-                    return Err(anyhow::Error::new(error)
-                        .context("importing the streamline vulkan instance"));
-                }
-            };
+        let instance = Instance::try_from_entry(
+            owner.entry().clone(),
+            owner.instance().handle(),
+            api_version,
+        )
+        .inspect_err(|_| owner.destroy())
+        .context("importing the streamline vulkan instance")?;
 
         Ok((instance, owner))
     }

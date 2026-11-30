@@ -30,12 +30,9 @@ use {ash::vk, std::ffi::CStr};
 pub const QUEUED_EVALUATIONS: u8 = 3;
 
 #[cfg(nvidia_nrd_native)]
-const REQUIRED_DEVICE_EXTENSIONS: &[&CStr] = &[c"VK_KHR_push_descriptor"];
+const REQUIRED_DEVICE_EXTENSIONS: &[&CStr] = &[ash::khr::push_descriptor::NAME];
 
 pub const SDK_VERSION: &str = "4.18.0";
-
-#[cfg(any(nvidia_nrd_native, test))]
-const VULKAN_1_4: u32 = vk::make_api_version(0, 1, 4, 0);
 
 #[cfg(any(nvidia_nrd_native, test))]
 fn validate_rectangles(
@@ -105,10 +102,11 @@ impl Image {
 impl Nrd {
     /// Vulkan device extensions that must be enabled before creating the NRD runtime.
     ///
-    /// NRD requires standard Vulkan 1.3 or later; this list does not imply support for
-    /// earlier API versions. Enable `synchronization2`, `dynamicRendering`,
-    /// `maintenance4`, `timelineSemaphore`, and `descriptorBindingPartiallyBound` on
-    /// the logical device. Also enable `bufferDeviceAddress` when physically supported:
+    /// Pass the effective device API version (the lower of the instance and physical-device
+    /// versions). NRD requires standard Vulkan 1.3 or later. Enable `synchronization2`,
+    /// `dynamicRendering`, `maintenance4`, `timelineSemaphore`, and
+    /// `descriptorBindingPartiallyBound` on the logical device.
+    /// Also enable `bufferDeviceAddress` when physically supported:
     /// NRI infers its use from physical-device support, not the enabled feature chain.
     /// For Vulkan 1.4 or later, enable the core `pushDescriptor`, `maintenance5`, and
     /// `maintenance6` features; the push-descriptor extension is no longer needed.
@@ -116,7 +114,7 @@ impl Nrd {
     #[must_use]
     pub fn required_device_extensions(api_version: u32) -> &'static [&'static CStr] {
         #[cfg(nvidia_nrd_native)]
-        if api_version < VULKAN_1_4 {
+        if api_version < vk::API_VERSION_1_4 {
             return REQUIRED_DEVICE_EXTENSIONS;
         }
 
@@ -241,7 +239,7 @@ mod tests {
             assert!(Nrd::validate_api_version(version).is_err());
         }
 
-        for version in [vk::API_VERSION_1_3, VULKAN_1_4] {
+        for version in [vk::API_VERSION_1_3, vk::API_VERSION_1_4] {
             assert!(Nrd::validate_api_version(version).is_ok());
         }
     }
@@ -332,6 +330,9 @@ mod tests {
             [c"VK_KHR_push_descriptor"]
         );
 
-        assert!(Nrd::required_device_extensions(VULKAN_1_4).is_empty());
+        #[cfg(not(nvidia_nrd_native))]
+        assert!(Nrd::required_device_extensions(vk::API_VERSION_1_3).is_empty());
+
+        assert!(Nrd::required_device_extensions(vk::API_VERSION_1_4).is_empty());
     }
 }
