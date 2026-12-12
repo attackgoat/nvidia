@@ -69,9 +69,14 @@ Query `Ngx::frame_generation_instance_extensions` before creating the Vulkan
 instance and `Ngx::frame_generation_device_extensions` (or the `_raw` variant)
 before creating the selected device. Merge the results with RR requirements.
 If FG discovery fails, use the RR extension queries. After NGX initialization,
-query `Evaluator::frame_generation_available` before creating the FG feature.
+query `Evaluator::frame_generation_max_count` before creating the FG feature.
+Zero means unavailable; one means 2× only. The count excludes the real frame.
+For 4×, pass three entries to `DlssFgEvaluator::evaluate_sequence` with the
+same inputs and distinct output images and suppression buffers. The binding
+records consecutive indices with a barrier between calls. Submit the entire
+sequence on the same graphics queue, or discard it on recording failure.
 
-The fixed-size 2× path uses SDR real color, HUD-less color, premultiplied UI,
+The fixed-size path uses SDR real color, HUD-less color, premultiplied UI,
 reversed hardware depth, and undilated, unjittered motion. Use guide-pixel
 motion with scale `[1.0, 1.0]`; the guide's positive axes are right and down.
 Supply unjittered row-vector matrices and a clip-space jitter offset. All
@@ -80,8 +85,10 @@ image needs `STORAGE` and `GENERAL`. The SDK records graphics and compute
 work; record creation and evaluation on a graphics-capable queue and
 synchronize both. The four-byte suppression buffer needs `STORAGE_BUFFER |
 SHADER_DEVICE_ADDRESS` and device-address memory. After GPU completion and
-host-read synchronization, byte zero is zero for a generated midpoint and
-nonzero for a real-frame copy.
+host-read synchronization, check byte zero. The 310.9.16 release runtime can
+leave later flags untouched on success. Initialize the first flag to nonzero
+and the others to zero. Skip the group unless the first flag becomes zero;
+also skip any subsequent output with its own nonzero flag.
 
 After completion of submitted creation and evaluations, discard any
 unsubmitted recordings, then explicitly release the evaluator. The native

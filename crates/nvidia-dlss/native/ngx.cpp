@@ -227,6 +227,7 @@ struct NgxContext
     const wchar_t* paths[1]{};
     NVSDK_NGX_FeatureCommonInfo common{};
     VkDevice device{};
+    PFN_vkCmdPipelineBarrier pipelineBarrier{};
     NVSDK_NGX_Parameter* parameters{};
     NVSDK_NGX_Handle* feature{};
     uint32_t renderWidth{};
@@ -553,6 +554,8 @@ extern "C" int32_t nvidia_dlss_ngx_init(
             std::filesystem::u8path(runtimePath).wstring(),
             device);
         context->config = *config;
+        context->pipelineBarrier = reinterpret_cast<PFN_vkCmdPipelineBarrier>(
+            getDeviceProcAddr(device, "vkCmdPipelineBarrier"));
 
         NVSDK_NGX_Result result;
         if (identity->applicationId != 0)
@@ -802,21 +805,36 @@ extern "C" int32_t nvidia_dlss_ngx_release_view(NgxContext* context, uint32_t vi
     });
 }
 
-extern "C" int32_t nvidia_dlss_ngx_fg_available(NgxContext* context, int32_t* available) noexcept
+extern "C" int32_t nvidia_dlss_ngx_fg_max_count(NgxContext* context, uint32_t* count) noexcept
 {
     return guarded([&]() {
-        if (context == nullptr || context->parameters == nullptr || available == nullptr)
+        if (context == nullptr || context->parameters == nullptr || count == nullptr)
             return kInvalidArgument;
 
-        return resultCode(NVSDK_NGX_Parameter_GetI(
-            context->parameters, NVSDK_NGX_Parameter_FrameGeneration_Available, available));
+        *count = 0;
+        int32_t available = 0;
+        const auto result = NVSDK_NGX_Parameter_GetI(
+            context->parameters, NVSDK_NGX_Parameter_FrameGeneration_Available, &available);
+        if (result != NVSDK_NGX_Result_Success || !available)
+            return resultCode(result);
+
+        // Older FG runtimes omit the optional MFG capability. They still support 2x.
+        uint32_t maximum = 0;
+        if (context->pipelineBarrier != nullptr && NVSDK_NGX_Parameter_GetUI(
+                context->parameters, NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax,
+                &maximum) == NVSDK_NGX_Result_Success && maximum > 1)
+            *count = maximum;
+        else
+            *count = 1;
+        return 0;
     });
 }
 
 extern "C" int32_t nvidia_dlss_ngx_fg_create(
     NgxContext* context,
     VkCommandBuffer commandBuffer,
-    const NgxDlssFgConfig* config) noexcept
+    const NgxDlssFgConfig* config,
+    uint32_t* maxCount) noexcept
 {
     return guarded([&]() {
         if (context == nullptr || commandBuffer == nullptr || config == nullptr)
@@ -826,11 +844,10 @@ extern "C" int32_t nvidia_dlss_ngx_fg_create(
         if (feature.handle != nullptr || feature.parameters != nullptr)
             return resultCode(NVSDK_NGX_Result_FAIL_FeatureAlreadyExists);
 
-        int32_t available = 0;
-        const auto capability = nvidia_dlss_ngx_fg_available(context, &available);
+        const auto capability = nvidia_dlss_ngx_fg_max_count(context, maxCount);
         if (capability != 0)
             return capability;
-        if (!available)
+        if (*maxCount == 0)
             return kFeatureUnsupported;
 
         auto result = NVSDK_NGX_VULKAN_AllocateParameters(&feature.parameters);
@@ -870,7 +887,9 @@ extern "C" int32_t nvidia_dlss_ngx_fg_evaluate(
     NgxContext* context,
     VkCommandBuffer commandBuffer,
     const NgxFrameConstants* frame,
-    const NgxDlssFgResources* resources) noexcept
+    const NgxDlssFgResources* resources,
+    uint32_t count,
+    uint32_t index) noexcept
 {
     return guarded([&]() {
         if (context == nullptr || commandBuffer == nullptr || frame == nullptr || resources == nullptr)
@@ -916,8 +935,8 @@ extern "C" int32_t nvidia_dlss_ngx_fg_evaluate(
         options.cameraFar = frame->cameraFar;
         options.cameraFOV = frame->cameraFov;
         options.cameraAspectRatio = frame->cameraAspectRatio;
-        options.multiFrameCount = 1;
-        options.multiFrameIndex = 1;
+        options.multiFrameCount = count;
+        options.multiFrameIndex = index;
         options.depthInverted = true;
         options.cameraMotionIncluded = true;
         options.reset = frame->reset != 0;
@@ -929,6 +948,17 @@ extern "C" int32_t nvidia_dlss_ngx_fg_evaluate(
         options.backbufferSubrectSize = options.hudLessSubrectSize = options.uiSubrectSize =
             options.outputInterpSubrectSize = {resources->realColor.width, resources->realColor.height};
         NVSDK_NGX_Parameter_SetUI(feature.parameters, NVSDK_NGX_DLSSG_Parameter_MvecJittered, 0);
+
+        // Consecutive indices reuse NGX-private intermediate results. The caller's
+        // resource barriers only cover the externally visible inputs and outputs.
+        if (index > 1)
+        {
+            VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+            context->pipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+        }
 
         return resultCode(NGX_VK_EVALUATE_DLSSG(
             commandBuffer, feature.handle, feature.parameters, &evaluate, &options));

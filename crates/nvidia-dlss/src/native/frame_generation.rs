@@ -19,6 +19,7 @@ use {
 pub struct DlssFgEvaluator {
     inner: Arc<EvaluatorInner>,
     config: DlssFgConfig,
+    max_count: u32,
     active: bool,
 }
 
@@ -52,6 +53,30 @@ impl DlssFgEvaluator {
         frame: &DlssRrFrameConstants,
         resources: &DlssFgResources,
     ) -> anyhow::Result<()> {
+        // SAFETY: the caller supplies the same resources and synchronization for one output.
+        unsafe { self.evaluate_sequence(command_buffer, frame, std::slice::from_ref(resources)) }
+    }
+
+    /// Records all intermediate frames for one real-frame pair in temporal order.
+    /// Supply one entry per output, with identical inputs and distinct generated
+    /// images and suppression buffers. Each entry gets its own one-based NGX index.
+    /// On 310.9.16, later suppression flags can remain untouched when interpolation
+    /// succeeds. Initialize the first flag to nonzero and later flags to zero.
+    /// A nonzero first flag suppresses the group; also check each output's flag.
+    ///
+    /// # Safety
+    /// The requirements of [`Self::evaluate`] apply to every entry. Keep all
+    /// outputs separate and alive through command completion. Discard the entire
+    /// recording and reset or recreate the feature if any evaluation fails.
+    ///
+    /// # Errors
+    /// Returns an error for invalid resources, unsupported counts, or recording failure.
+    pub unsafe fn evaluate_sequence(
+        &mut self,
+        command_buffer: vk::CommandBuffer,
+        frame: &DlssRrFrameConstants,
+        resources: &[DlssFgResources],
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.active,
             "ngx frame generation feature has been released"
@@ -64,7 +89,7 @@ impl DlssFgEvaluator {
             frame.mvec_scale.iter().all(|scale| scale.is_finite()),
             "non-finite dlss frame generation motion scale"
         );
-        resources.validate(self.config)?;
+        let count = DlssFgResources::validate_sequence(resources, self.config, self.max_count)?;
 
         let _guard = API_LOCK
             .lock()
@@ -72,15 +97,14 @@ impl DlssFgEvaluator {
         let context = self.inner.context.load(Ordering::SeqCst);
         anyhow::ensure!(!context.is_null(), "ngx evaluator has been shut down");
 
-        check_result(unsafe {
-            nvidia_dlss_ngx_fg_evaluate(
-                context,
-                usize::try_from(command_buffer.as_raw())? as *mut c_void,
-                frame,
-                resources,
-            )
-        })
-        .context("recording ngx dlss frame generation")
+        let command_buffer = usize::try_from(command_buffer.as_raw())? as *mut c_void;
+        for (index, output) in (1..=count).zip(resources) {
+            check_result(unsafe {
+                nvidia_dlss_ngx_fg_evaluate(context, command_buffer, frame, output, count, index)
+            })
+            .with_context(|| format!("recording ngx frame generation {index}/{count}"))?;
+        }
+        Ok(())
     }
 
     /// Releases the feature and its parameter map. The shared NGX context
@@ -120,16 +144,25 @@ impl Evaluator {
     /// # Errors
     /// Returns an error if the context has shut down or the query fails.
     pub fn frame_generation_available(&self) -> anyhow::Result<bool> {
+        Ok(self.frame_generation_max_count()? != 0)
+    }
+
+    /// Maximum generated images per pair, excluding the real image. Zero means
+    /// unavailable. FG-capable runtimes without a multi-frame limit return one.
+    ///
+    /// # Errors
+    /// Returns an error if the runtime shut down or the base FG query failed.
+    pub fn frame_generation_max_count(&self) -> anyhow::Result<u32> {
         let _guard = API_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let context = self.inner.context.load(Ordering::SeqCst);
         anyhow::ensure!(!context.is_null(), "ngx evaluator has been shut down");
 
-        let mut available = 0;
-        check_result(unsafe { nvidia_dlss_ngx_fg_available(context, &raw mut available) })
+        let mut count = 0;
+        check_result(unsafe { nvidia_dlss_ngx_fg_max_count(context, &raw mut count) })
             .context("querying ngx dlss frame generation capability")?;
-        Ok(available != 0)
+        Ok(count)
     }
 
     /// Creates the feature synchronously and records any initialization commands.
@@ -162,11 +195,13 @@ impl Evaluator {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let context = self.inner.context.load(Ordering::SeqCst);
         anyhow::ensure!(!context.is_null(), "ngx evaluator has been shut down");
+        let mut max_count = 0;
         check_result(unsafe {
             nvidia_dlss_ngx_fg_create(
                 context,
                 usize::try_from(command_buffer.as_raw())? as *mut c_void,
                 &raw const config,
+                &raw mut max_count,
             )
         })
         .context("creating ngx dlss frame generation")?;
@@ -174,6 +209,7 @@ impl Evaluator {
         Ok(DlssFgEvaluator {
             inner: Arc::clone(&self.inner),
             config,
+            max_count,
             active: true,
         })
     }
@@ -224,17 +260,20 @@ impl Ngx {
 }
 
 unsafe extern "C" {
-    fn nvidia_dlss_ngx_fg_available(context: *mut NativeContext, available: *mut i32) -> i32;
+    fn nvidia_dlss_ngx_fg_max_count(context: *mut NativeContext, count: *mut u32) -> i32;
     fn nvidia_dlss_ngx_fg_create(
         context: *mut NativeContext,
         command_buffer: *mut c_void,
         config: *const DlssFgConfig,
+        max_count: *mut u32,
     ) -> i32;
     fn nvidia_dlss_ngx_fg_evaluate(
         context: *mut NativeContext,
         command_buffer: *mut c_void,
         frame: *const DlssRrFrameConstants,
         resources: *const DlssFgResources,
+        count: u32,
+        index: u32,
     ) -> i32;
     fn nvidia_dlss_ngx_fg_release(context: *mut NativeContext) -> i32;
 }

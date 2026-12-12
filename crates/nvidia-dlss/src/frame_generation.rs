@@ -1,6 +1,6 @@
 use {crate::VulkanImage, ash::vk};
 
-/// Fixed dimensions and backbuffer format for 2× SDR frame generation with UI
+/// Fixed dimensions and backbuffer format for SDR frame generation with UI
 /// recomposition. A change requires creating a new feature after releasing the
 /// old one.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -59,6 +59,31 @@ impl DlssFgConfig {
 
 #[cfg(any(test, nvidia_dlss_native))]
 impl DlssFgResources {
+    pub(crate) fn validate_sequence(
+        outputs: &[Self],
+        config: DlssFgConfig,
+        maximum: u32,
+    ) -> anyhow::Result<u32> {
+        let count = u32::try_from(outputs.len())?;
+        anyhow::ensure!(
+            (1..=maximum).contains(&count),
+            "unsupported dlss frame generation count {count} (maximum {maximum})"
+        );
+        for output in outputs {
+            output.validate(config)?;
+            let expected = Self {
+                generated_color: output.generated_color,
+                suppression: output.suppression,
+                ..outputs[0]
+            };
+            anyhow::ensure!(
+                *output == expected,
+                "dlss frame generation inputs changed mid-sequence"
+            );
+        }
+        Ok(count)
+    }
+
     pub(crate) fn validate(&self, config: DlssFgConfig) -> anyhow::Result<()> {
         let color = |name, image| (name, image, config.output_extent, config.color_format);
         let guide_extent = config.guide_extent;
@@ -145,6 +170,17 @@ mod unavailable {
         }
 
         /// # Safety
+        /// The native backend requires valid resources and a recording command buffer.
+        pub unsafe fn evaluate_sequence(
+            &mut self,
+            _command_buffer: vk::CommandBuffer,
+            _frame: &DlssRrFrameConstants,
+            _resources: &[DlssFgResources],
+        ) -> anyhow::Result<()> {
+            anyhow::bail!(UNAVAILABLE)
+        }
+
+        /// # Safety
         /// The native backend requires completion of all commands using this feature.
         pub unsafe fn release(&mut self) -> anyhow::Result<()> {
             Ok(())
@@ -154,6 +190,10 @@ mod unavailable {
     impl Evaluator {
         pub fn frame_generation_available(&self) -> anyhow::Result<bool> {
             Ok(false)
+        }
+
+        pub fn frame_generation_max_count(&self) -> anyhow::Result<u32> {
+            Ok(0)
         }
 
         /// # Safety
@@ -259,6 +299,19 @@ mod tests {
 
         assert!(config.validate().is_ok());
         assert!(resources.validate(config).is_ok());
+        let mut sequence = [resources, resources, resources];
+        for (i, output) in sequence.iter_mut().enumerate() {
+            output.generated_color = color(8 + i as u64, true);
+            output.suppression = vk::Buffer::from_raw(11 + i as u64);
+        }
+        assert_eq!(
+            DlssFgResources::validate_sequence(&sequence, config, 5).unwrap(),
+            3
+        );
+        assert!(DlssFgResources::validate_sequence(&[], config, 5).is_err());
+        assert!(DlssFgResources::validate_sequence(&sequence, config, 2).is_err());
+        sequence[2].real_color = color(20, false);
+        assert!(DlssFgResources::validate_sequence(&sequence, config, 5).is_err());
         assert!(
             DlssFgConfig {
                 guide_extent: [0, 360],
