@@ -77,12 +77,18 @@ fn extract_zip(archive_path: &Path, output: &Path) -> Result<()> {
                 archive_path.display()
             )
         })?;
-        let relative = entry.enclosed_name().with_context(|| {
+        let unsafe_path_context = || {
             format!(
                 "unsafe path in entry {index} of archive {}",
                 archive_path.display()
             )
-        })?;
+        };
+        // zip 9 can strip roots and collapse `..`. Reject names that change location.
+        let name = entry.name().with_context(unsafe_path_context)?;
+        let relative = entry
+            .enclosed_name()
+            .filter(|path| path == Path::new(name.as_ref()))
+            .with_context(unsafe_path_context)?;
         safe_relative_path(&relative).with_context(|| {
             format!(
                 "validating entry {index} in archive {}",
@@ -922,7 +928,10 @@ pub struct StagedFile {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use {
+        super::*,
+        zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions},
+    };
 
     #[test]
     fn parses_lock_manifest() {
@@ -940,6 +949,46 @@ mod tests {
         assert!(safe_relative_path(Path::new("include/header.h")).is_ok());
         assert!(safe_relative_path(Path::new("../header.h")).is_err());
         assert!(safe_relative_path(Path::new("/tmp/header.h")).is_err());
+    }
+
+    fn write_zip(path: &Path, name: &str) {
+        let mut archive = ZipWriter::new(File::create(path).unwrap());
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        archive.start_file(name, options).unwrap();
+        archive.write_all(b"fixture").unwrap();
+        archive.finish().unwrap();
+    }
+
+    #[test]
+    fn extracts_deflated_zip_entry_at_its_relative_path() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("sdk.zip");
+        let output = temporary.path().join("extracted");
+        let name = "Sdk/include/Header.h";
+        write_zip(&path, name);
+        extract_zip(&path, &output).unwrap();
+
+        assert_eq!(fs::read(output.join(name)).unwrap(), b"fixture");
+    }
+
+    #[test]
+    fn rejects_unsafe_zip_names_instead_of_rewriting_them() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("sdk.zip");
+        let output = temporary.path().join("extracted");
+
+        for name in [
+            "../header.h",
+            "sdk/../header.h",
+            "/header.h",
+            r"C:\header.h",
+        ] {
+            write_zip(&path, name);
+
+            assert!(extract_zip(&path, &output).is_err(), "accepted {name:?}");
+            assert!(!temporary.path().join("header.h").exists());
+            assert!(fs::read_dir(&output).unwrap().next().is_none());
+        }
     }
 
     #[test]
