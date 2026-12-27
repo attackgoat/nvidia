@@ -294,11 +294,15 @@ impl Context {
 
         let mut owner = unsafe { self.create_proxy_ash_instance(interposer_path, create_info)? };
 
-        let instance = Instance::try_from_entry(
-            owner.entry().clone(),
-            owner.instance().handle(),
-            api_version,
-        )
+        // SAFETY: the owner created this handle with the same entry and API version.
+        // The caller keeps it alive until all graph wrappers and children are gone.
+        let instance = unsafe {
+            Instance::try_from_entry(
+                owner.entry().clone(),
+                owner.instance().handle(),
+                api_version,
+            )
+        }
         .inspect_err(|_| owner.destroy())
         .context("importing the streamline vulkan instance")?;
 

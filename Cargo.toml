@@ -19,7 +19,7 @@ homepage = "https://github.com/attackgoat/nvidia"
 
 [workspace.dependencies]
 anyhow = "1"
-ash = { git = "https://github.com/ash-rs/ash.git", rev = "80e5856982af6651d56337f9a10e46308145c2d2", default-features = false }
+ash = { git = "https://github.com/ash-rs/ash.git", rev = "94ccd302fd0f9e2a098508d7c9b51b26e9b245c4", default-features = false }
 clap = { version = "4", features = ["derive"] }
 fs2 = "0.4"
 log = "0.4"
@@ -33,7 +33,8 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [patch.crates-io]
 # Keep registry consumers such as gpu-allocator on the same Vulkan types.
-ash = { git = "https://github.com/ash-rs/ash.git", rev = "80e5856982af6651d56337f9a10e46308145c2d2" }
+ash = { git = "https://github.com/ash-rs/ash.git", rev = "94ccd302fd0f9e2a098508d7c9b51b26e9b245c4" }
+vk-graph = { version = "0.15.1", git = "https://github.com/attackgoat/vk-graph.git", rev = "0dc5faee376ad2a39d9467b927ceadf24cc8fe9a" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

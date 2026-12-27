@@ -23,7 +23,7 @@ vk-graph = ["dep:vk-graph"]
 
 [dependencies]
 anyhow = "1.0"
-ash.workspace = true
+ash = { workspace = true, features = ["debug"] }
 vk-graph = { workspace = true, optional = true }
 
 [build-dependencies]
