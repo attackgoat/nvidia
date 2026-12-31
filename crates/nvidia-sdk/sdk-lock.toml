@@ -1,5 +1,57 @@
 schema = 1
 
+[sdks.waveworks]
+version = "2.2.0"
+environment = "WAVEWORKS_SDK"
+license = "MIT"
+license_url = "https://github.com/NVIDIA-RTX/WaveWorks-Library/blob/1b2ea624758041c86ff15d2d0da172288aee9a56/LICENSE.txt"
+
+[[sdks.waveworks.artifacts]]
+id = "source"
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+url = "https://codeload.github.com/NVIDIA-RTX/WaveWorks-Library/zip/1b2ea624758041c86ff15d2d0da172288aee9a56"
+sha256 = "dd4323cd9b7af96ed497bf95932f5ca8b846423bf3382edfd6c870e9b99c12c1"
+required = [
+    "LICENSE.txt", "CMakeLists.txt", "ShaderCompilation.cmake",
+    "Include/WaveWorks.h", "Include/WaveWorks_Descs.h",
+    "Include/WaveWorks_FloatTypes.h", "Include/WaveWorks_Settings.h",
+    "Source/Internal.h", "Source/StdAllocator.h", "Source/Version.h",
+    "Source/WaveWorksImpl.cpp", "Source/WaveWorksImpl.h", "Source/Wrapper.cpp",
+    "Source/Simulations/LocalWavesSimulation.hpp",
+    "Source/Simulations/WindWavesSimulation.hpp",
+    "Source/Simulations/WindWavesSimulationCPU.hpp",
+    "Source/Shaders/LocalWaves_AddDisturbances.cs.hlsl",
+    "Source/Shaders/LocalWaves_BlurFoamAndCalculateGradients.cs.hlsl",
+    "Source/Shaders/LocalWaves_CalculateDisplacementReadbacks.cs.hlsl",
+    "Source/Shaders/LocalWaves_Clear.cs.hlsl",
+    "Source/Shaders/LocalWaves_EvolveInFrequencySpace.cs.hlsl",
+    "Source/Shaders/LocalWaves_ForwardFFT.hlsl",
+    "Source/Shaders/LocalWaves_ForwardFFTStep1Rows.cs.hlsl",
+    "Source/Shaders/LocalWaves_ForwardFFTStep2Columns.cs.hlsl",
+    "Source/Shaders/LocalWaves_GenerateMipmaps.cs.hlsl",
+    "Source/Shaders/LocalWaves_InjectAndBlurFoam.cs.hlsl",
+    "Source/Shaders/LocalWaves_ReverseFFT.hlsl",
+    "Source/Shaders/LocalWaves_ReverseFFTStep1Rows.cs.hlsl",
+    "Source/Shaders/LocalWaves_ReverseFFTStep2ColumnsAndWriteDisplacements.cs.hlsl",
+    "Source/Shaders/WaveWorks_ConstantBuffers.hlsl",
+    "Source/Shaders/WaveWorks_GenerateMipmaps.hlsl",
+    "Source/Shaders/WindWaves_BlurFoamAndCalculateGradientsAndMoments.cs.hlsl",
+    "Source/Shaders/WindWaves_CalculateDisplacementReadbacks.cs.hlsl",
+    "Source/Shaders/WindWaves_Common.hlsl",
+    "Source/Shaders/WindWaves_CopyToTextureArrays.cs.hlsl",
+    "Source/Shaders/WindWaves_FFT.hlsl",
+    "Source/Shaders/WindWaves_GenerateMipmaps.cs.hlsl",
+    "Source/Shaders/WindWaves_InjectAndBlurFoam.cs.hlsl",
+    "Source/Shaders/WindWaves_UpdateColumnsAndWriteDisplacements.cs.hlsl",
+    "Source/Shaders/WindWaves_UpdateH0.cs.hlsl",
+    "Source/Shaders/WindWaves_UpdateHtAndRows.cs.hlsl",
+    "Source/Shaders/WindWaves_UpdateOmega.cs.hlsl",
+]
+
+[[sdks.waveworks.artifacts.runtime]]
+source = "LICENSE.txt"
+destination = "waveworks-license.txt"
+
 [sdks.sharc]
 version = "1.8.3"
 environment = "SHARC_SDK"

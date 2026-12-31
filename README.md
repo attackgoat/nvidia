@@ -43,6 +43,7 @@ has its own platform requirements.
 | NRD RELAX SH | x86-64 Linux/Windows; Apple silicon macOS | Pinned source archives and dependencies |
 | OMM CPU baker | x86-64 Linux/Windows; Intel/Apple silicon macOS | Shared libraries on Linux/Windows; pinned sources on macOS |
 | SHARC 1.8.3 | Shader headers on all targets | Pinned upstream source archive |
+| WaveWorks 2.2.0 | x86-64 GNU Linux and MSVC Windows | Pinned WaveWorks-Library sources and shaders |
 
 Unsupported native targets use stub backends. See
 [`SOURCE-SDKS.md`](https://github.com/attackgoat/nvidia/blob/main/crates/nvidia-sdk/SOURCE-SDKS.md)
@@ -64,14 +65,25 @@ The [SHARC source notes](https://github.com/attackgoat/nvidia/blob/main/crates/n
 record the verified commit and archive pin. They also provide the exact layout
 and prefetch commands. These inputs are acquired, not vendored here.
 
+### WaveWorks
+
+`nvidia-waveworks` exposes the WaveWorks 2.2 GPU SDK without a renderer
+dependency. `Library::create` takes wind settings, local settings or both
+and returns the SDK's resource descriptions and Gaussian data. The caller
+allocates the resources, updates settings and records commands from
+`Library::dispatches`. Each callback borrows the shader, constants and
+SPIR-V binding descriptions for one dispatch. The caller owns GPU submission,
+synchronization, readback and resource retirement. Dropping `Library` frees
+the SDK's CPU state.
+See [WaveWorks build and validation](crates/nvidia-sdk/SOURCE-SDKS.md#waveworks-220).
+
 ## Renderer Integrations
 
 `nvidia-dlss`, `nvidia-nrd`, and `nvidia-streamline` enable `vk-graph` by default.
 The feature is optional. Disable default features to use the underlying
 `ash`/Vulkan APIs without a `vk-graph` dependency.
 
-OMM and the SDK resolver are renderer-independent. Neither has a `vk-graph`
-feature.
+OMM, WaveWorks and the SDK resolver are renderer-independent.
 
 The default dependency graph requires **Rust 1.95 or newer**.
 
@@ -119,6 +131,7 @@ Renderer features do not control native SDK support or acquisition.
 | Configuration | Behavior |
 | --- | --- |
 | NRD without default features | Enable `native` to retain the native backend. |
+| WaveWorks | `native` is on by default. Disable it to build the stub without acquiring the SDK. |
 | DLSS without `dlss-release-runtime` | Uses the development runtime. |
 | Unsupported native platform | Uses a stub regardless of renderer features. |
 
@@ -132,8 +145,8 @@ changes. The current Vulkan bindings do not imply support for those APIs.
 
 Resolution uses the first available source:
 
-1. The SDK-specific variable: `DLSS_SDK`, `NRD_SDK`, `OMM_SDK`, `SHARC_SDK`, or
-   `STREAMLINE_SDK`.
+1. The SDK-specific variable: `DLSS_SDK`, `NRD_SDK`, `OMM_SDK`, `SHARC_SDK`,
+   `STREAMLINE_SDK`, or `WAVEWORKS_SDK`.
 2. `NVIDIA_SDK_ROOT/<sdk>/<version>`.
 3. The verified user cache.
 4. A pinned official download.

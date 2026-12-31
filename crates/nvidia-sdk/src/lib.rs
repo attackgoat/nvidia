@@ -598,6 +598,7 @@ pub enum Sdk {
     Omm,
     Sharc,
     Streamline,
+    Waveworks,
 }
 
 impl Sdk {
@@ -609,6 +610,7 @@ impl Sdk {
             Self::Omm => "omm",
             Self::Sharc => "sharc",
             Self::Streamline => "streamline",
+            Self::Waveworks => "waveworks",
         }
     }
 
@@ -725,6 +727,7 @@ impl FromStr for Sdk {
             "omm" => Ok(Self::Omm),
             "sharc" => Ok(Self::Sharc),
             "streamline" => Ok(Self::Streamline),
+            "waveworks" => Ok(Self::Waveworks),
             _ => bail!("unknown nvidia sdk {value:?}"),
         }
     }
@@ -737,6 +740,7 @@ struct SdkEntries {
     omm: SdkEntry,
     sharc: SdkEntry,
     streamline: SdkEntry,
+    waveworks: SdkEntry,
 }
 
 impl SdkEntries {
@@ -747,6 +751,7 @@ impl SdkEntries {
             Sdk::Omm => &self.omm,
             Sdk::Sharc => &self.sharc,
             Sdk::Streamline => &self.streamline,
+            Sdk::Waveworks => &self.waveworks,
         }
     }
 }
@@ -942,6 +947,9 @@ mod tests {
         assert_eq!(manifest.sdks.omm.version, "1.10.0");
         assert_eq!(manifest.sdks.streamline.version, "2.14.16");
         assert_eq!(manifest.sdks.streamline.artifacts.len(), 1);
+        let waveworks = "waveworks".parse::<Sdk>().unwrap();
+        assert_eq!(waveworks.name(), "waveworks");
+        assert_eq!(manifest.sdks.get(waveworks).version, "2.2.0");
     }
 
     #[test]
@@ -1016,7 +1024,13 @@ mod tests {
         ] {
             assert!(artifact.supports(target));
 
-            for sdk in [Sdk::Dlss, Sdk::Nrd, Sdk::Omm, Sdk::Streamline] {
+            for sdk in [
+                Sdk::Dlss,
+                Sdk::Nrd,
+                Sdk::Omm,
+                Sdk::Streamline,
+                Sdk::Waveworks,
+            ] {
                 for native in &manifest.sdks.get(sdk).artifacts {
                     assert!(!native.targets.iter().any(|target| target.contains('*')));
                     assert_eq!(
@@ -1169,7 +1183,14 @@ mod tests {
     fn all_archive_hashes_are_valid_including_streamline() {
         let manifest = LockManifest::load().unwrap();
 
-        for sdk in [Sdk::Dlss, Sdk::Nrd, Sdk::Omm, Sdk::Sharc, Sdk::Streamline] {
+        for sdk in [
+            Sdk::Dlss,
+            Sdk::Nrd,
+            Sdk::Omm,
+            Sdk::Sharc,
+            Sdk::Streamline,
+            Sdk::Waveworks,
+        ] {
             for artifact in &manifest.sdks.get(sdk).artifacts {
                 assert_eq!(artifact.sha256.len(), 64);
                 assert!(artifact.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));

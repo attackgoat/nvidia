@@ -7,7 +7,7 @@ the hash-verified official 1.10.0 archives in `sdk-lock.toml`.
 > Those OMM archives do not contain `LICENSE.txt`. Redistribution requires
 > obtaining the upstream license and reviewing third-party notices separately.
 
-NRD and macOS OMM are **automatically acquired and assembled** from official
+NRD, WaveWorks and macOS OMM are **automatically acquired and assembled** from official
 upstream ZIP archives. Every archive, including every dependency, is pinned by
 SHA-256 in `sdk-lock.toml`. These hashes were computed from actual downloads, so
 tags cannot silently change their contents.
@@ -31,7 +31,7 @@ Use CLI `--offline`, `NVIDIA_SDK_OFFLINE=1`, or `CARGO_NET_OFFLINE=true` to forb
 downloads. A complete cached assembly works offline. A cache miss fails rather
 than choosing a stub or searching another checkout.
 
-`NRD_SDK` / `OMM_SDK` and
+`NRD_SDK` / `OMM_SDK` / `WAVEWORKS_SDK` and
 `NVIDIA_SDK_ROOT/<sdk>/<version>` remain explicit prepared-tree overrides and
 take precedence over acquisition. Overrides are validated but never patched,
 relocated, or stamped by the resolver.
@@ -43,6 +43,29 @@ provenance is not cryptographically authenticated.
 > Overrides are trusted local inputs. Cached trees are likewise assumed locally
 > trusted after verified acquisition. Do not use untrusted SDK trees, which
 > contain build scripts and native code.
+
+## WaveWorks 2.2.0
+
+`waveworks` resolves the MIT-licensed [WaveWorks-Library source tree](https://github.com/NVIDIA-RTX/WaveWorks-Library/tree/1b2ea624758041c86ff15d2d0da172288aee9a56).
+The codeload ZIP has SHA-256 `dd4323cd9b7af96ed497bf95932f5ca8b846423bf3382edfd6c870e9b99c12c1`.
+`WAVEWORKS_SDK` points to the extracted SDK root containing `Include`, `Source`,
+`CMakeLists.txt`, `ShaderCompilation.cmake` and `LICENSE.txt`. Stage its MIT
+notice with `nvidia-sdk stage waveworks` when distributing the static library.
+
+The native binding builds with CMake 3.16+, C++14 and a SPIR-V capable DXC
+on `PATH` for x86-64 GNU Linux. On x86-64 MSVC Windows, install Windows SDK
+DXC and set `VULKAN_SDK` for its `Bin/dxc`. Generated shaders and libraries
+stay in Cargo's build directory. `nvidia-waveworks` enables `native` by default.
+Unsupported targets, `DOCS_RS` and builds without `native` expose a stub with
+`AVAILABLE == false`.
+
+```sh
+cargo run -p nvidia-sdk -- verify waveworks --target x86_64-pc-windows-msvc
+cargo test -p nvidia-waveworks --lib local_only_dispatches
+```
+
+The test creates a local simulation and inspects its output dimensions,
+SPIR-V and mip bindings. It runs without creating a GPU device.
 
 ## NRD 4.18.0
 

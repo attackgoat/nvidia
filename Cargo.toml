@@ -5,6 +5,7 @@ members = [
     "crates/nvidia-omm",
     "crates/nvidia-sdk",
     "crates/nvidia-streamline",
+    "crates/nvidia-waveworks",
 ]
 resolver = "3"
 

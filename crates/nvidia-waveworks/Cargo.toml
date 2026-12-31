@@ -1,0 +1,24 @@
+[package]
+name = "nvidia-waveworks"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "Rust bindings for NVIDIA WaveWorks GPU simulations and SPIR-V dispatch descriptors"
+
+[features]
+default = ["native"]
+native = []
+
+[dependencies]
+anyhow.workspace = true
+
+[build-dependencies]
+cmake = "0.1"
+dunce = "1"
+nvidia-sdk = { version = "0.1.1", path = "../nvidia-sdk" }
+
+[lints]
+workspace = true
