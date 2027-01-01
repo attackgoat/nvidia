@@ -4,19 +4,47 @@ Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 */
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <new>
+#include <optional>
 
 #include "NRI.h"
 #include "Extensions/NRIHelper.h"
 #include "Extensions/NRIRayTracing.h"
 #include "Extensions/NRIWrapperVK.h"
 #include "NRD.h"
+
+// Denoise checks some allocation results only through this hook. Stop before
+// using a failed allocation, even in Release. Catch inside the C++ bridge.
+namespace {
+struct IntegrationError {};
+
+// Let downstream packagers identify the linked error policy after stripping.
+// The diagnostic references the section so dead-code elimination retains it.
+#if defined(_MSC_VER)
+#pragma section(".nrderr", read)
+__declspec(allocate(".nrderr"))
+#elif defined(__ELF__)
+__attribute__((section(".nrderr")))
+#endif
+const char kErrorPolicy[] = "no-trap-v1";
+
+void check_integration(bool ok, const char* message) {
+    if (!ok) {
+        std::fprintf(stderr, "NRD error (%s): %s\n", kErrorPolicy, message);
+        throw IntegrationError{};
+    }
+}
+} // namespace
+#define NRD_INTEGRATION_ASSERT(expr, msg) check_integration(static_cast<bool>(expr), msg)
 #include "NRDIntegration.h"
 #include "NRDIntegration.hpp"
+#undef NRD_INTEGRATION_ASSERT
 
 static_assert(NRD_VERSION_MAJOR == 4 && NRD_VERSION_MINOR == 18 && NRD_VERSION_BUILD == 0,
     "NRD SDK must be version 4.18.0");
@@ -81,10 +109,20 @@ static_assert(sizeof(NrdImage) == 16);
 static_assert(sizeof(NrdResources) == 176);
 static_assert(sizeof(NrdFrame) == 360);
 
-struct Context {
+struct Backend {
+    // Destroy NRD's resources before releasing the borrowed Vulkan device wrapper.
+    std::unique_ptr<nri::Device, decltype(&nri::nriDestroyDevice)> device{nullptr, nri::nriDestroyDevice};
+    nri::CoreInterface core = {};
+    nri::WrapperVKInterface wrapper = {};
     nrd::Integration integration;
+};
+
+struct Context {
+    // Remain valid through the integration's destructor and any NRI callbacks.
+    std::atomic<bool> failed{false};
     nri::QueueFamilyVKDesc queue_family = {};
     nri::DeviceCreationVKDesc device = {};
+    std::optional<Backend> backend;
     nrd::RelaxSettings settings = {};
     uint16_t width = 0;
     uint16_t height = 0;
@@ -92,9 +130,15 @@ struct Context {
     bool ready = false;
 };
 
-void message_callback(nri::Message type, const char*, uint32_t, const char* message, void*) {
+void NRI_CALL message_callback(nri::Message type, const char*, uint32_t, const char* message, void*) {
     if (type == nri::Message::ERROR)
         std::fprintf(stderr, "NRI error: %s\n", message);
+}
+
+// Leaving this null installs NRI's DebugBreak/SIGTRAP handler, including for
+// out-of-memory results. Never unwind through NRI's callback boundary.
+void NRI_CALL abort_callback(void* user_arg) noexcept {
+    static_cast<Context*>(user_arg)->failed.store(true, std::memory_order_relaxed);
 }
 
 nrd::Resource image_resource(const NrdImage& image, bool writable) {
@@ -126,9 +170,19 @@ int32_t recreate(Context& context, uint32_t width, uint32_t height) {
     integration.queuedFrameNum = context.queued_evaluations;
     integration.autoWaitForIdle = true;
 
-    // RecreateVK destroys the old integration even if replacement fails or throws.
+    // NRD 4.18's Destroy leaves the old constant buffer, view and layout pointers
+    // in the object. If a resize fails early, cleanup must never see those handles.
     context.ready = false;
-    nrd::Result result = context.integration.RecreateVK(integration, instance, context.device);
+    Backend& backend = context.backend.emplace();
+    nri::Device* device = nullptr;
+    check_integration(nri::nriCreateDeviceFromVKDevice(context.device, device) == nri::Result::SUCCESS,
+        "Creating NRI device failed");
+    backend.device.reset(device);
+    check_integration(nri::nriGetInterface(*device, NRI_INTERFACE(nri::CoreInterface), &backend.core) == nri::Result::SUCCESS,
+        "Getting NRI core interface failed");
+    check_integration(nri::nriGetInterface(*device, NRI_INTERFACE(nri::WrapperVKInterface), &backend.wrapper) == nri::Result::SUCCESS,
+        "Getting Vulkan wrapper interface failed");
+    nrd::Result result = backend.integration.Recreate(integration, instance, device);
     if (result != nrd::Result::SUCCESS)
         return static_cast<int32_t>(result) + 1;
 
@@ -138,6 +192,45 @@ int32_t recreate(Context& context, uint32_t width, uint32_t height) {
 
     return 0;
 }
+
+// DenoiseVK only unwraps resources on normal return. Own the temporary NRI
+// wrappers here so even an interrupted dispatch releases everything it wrapped.
+struct WrappedFrame {
+    Backend& backend;
+    nrd::ResourceSnapshot& snapshot;
+    size_t wrapped = 0;
+    nri::CommandBuffer* command = nullptr;
+
+    ~WrappedFrame() {
+        if (command)
+            backend.core.DestroyCommandBuffer(command);
+        for (size_t i = 0; i < wrapped; ++i)
+            backend.core.DestroyTexture(snapshot.unique[i].nri.texture);
+    }
+
+    void record(void* buffer, uint16_t width, uint16_t height) {
+        for (; wrapped < snapshot.uniqueNum; ++wrapped) {
+            nrd::Resource& resource = snapshot.unique[wrapped];
+            nri::TextureVKDesc texture = {};
+            texture.vkImage = resource.vk.image;
+            texture.vkFormat = resource.vk.format;
+            texture.vkImageType = 1; // VK_IMAGE_TYPE_2D
+            texture.vkImageUsageFlags = 0x04 | 0x08; // sampled and storage, as in DenoiseVK
+            texture.width = width;
+            texture.height = height;
+            texture.depth = texture.mipNum = texture.layerNum = texture.sampleNum = 1;
+            check_integration(backend.wrapper.CreateTextureVK(*backend.device, texture, resource.nri.texture) == nri::Result::SUCCESS,
+                "Wrapping NRD texture failed");
+        }
+
+        nri::CommandBufferVKDesc desc = {};
+        desc.vkCommandBuffer = buffer;
+        desc.queueType = nri::QueueType::GRAPHICS;
+        check_integration(backend.wrapper.CreateCommandBufferVK(*backend.device, desc, command) == nri::Result::SUCCESS,
+            "Wrapping NRD command buffer failed");
+        backend.integration.Denoise(&kRelax, 1, *command, snapshot);
+    }
+};
 
 } // namespace
 
@@ -160,6 +253,8 @@ extern "C" int32_t nvidia_nrd_create(
         context->queue_family.queueType = nri::QueueType::GRAPHICS;
         context->queue_family.familyIndex = queue_family_index;
         context->device.callbackInterface.MessageCallback = message_callback;
+        context->device.callbackInterface.AbortExecution = abort_callback;
+        context->device.callbackInterface.userArg = context;
         context->device.vkInstance = vk_instance;
         context->device.vkPhysicalDevice = vk_physical_device;
         context->device.vkDevice = vk_device;
@@ -193,6 +288,8 @@ extern "C" int32_t nvidia_nrd_evaluate(
 
     try {
         Context& context = *static_cast<Context*>(opaque);
+        if (context.failed.load(std::memory_order_relaxed))
+            return -4;
         if (frame->width == 0 || frame->height == 0
             || frame->previous_width == 0 || frame->previous_height == 0
             || frame->width > frame->resource_width || frame->height > frame->resource_height
@@ -202,6 +299,8 @@ extern "C" int32_t nvidia_nrd_evaluate(
         int32_t result = recreate(context, frame->resource_width, frame->resource_height);
         if (result != 0)
             return result;
+        if (context.failed.load(std::memory_order_relaxed))
+            return -4;
 
         nrd::CommonSettings common = {};
         std::memcpy(common.viewToClipMatrix, frame->view_to_clip, sizeof(common.viewToClipMatrix));
@@ -222,8 +321,9 @@ extern "C" int32_t nvidia_nrd_evaluate(
         common.denoisingRange = frame->denoising_range;
         common.frameIndex = frame->frame_index;
         common.accumulationMode = frame->reset ? nrd::AccumulationMode::RESTART : nrd::AccumulationMode::CONTINUE;
-        context.integration.NewFrame();
-        nrd::Result nrd_result = context.integration.SetCommonSettings(common);
+        Backend& backend = *context.backend;
+        backend.integration.NewFrame();
+        nrd::Result nrd_result = backend.integration.SetCommonSettings(common);
         if (nrd_result != nrd::Result::SUCCESS)
             return static_cast<int32_t>(nrd_result) + 1;
 
@@ -238,7 +338,7 @@ extern "C" int32_t nvidia_nrd_evaluate(
         context.settings.hitDistanceReconstructionMode = static_cast<nrd::HitDistanceReconstructionMode>(
             frame->settings.hit_distance_reconstruction_mode);
         context.settings.enableAntiFirefly = frame->settings.enable_anti_firefly != 0;
-        nrd_result = context.integration.SetDenoiserSettings(kRelax, &context.settings);
+        nrd_result = backend.integration.SetDenoiserSettings(kRelax, &context.settings);
         if (nrd_result != nrd::Result::SUCCESS)
             return static_cast<int32_t>(nrd_result) + 1;
 
@@ -256,13 +356,17 @@ extern "C" int32_t nvidia_nrd_evaluate(
         snapshot.SetResource(nrd::ResourceType::OUT_SPEC_SH0, image_resource(resources->output_specular_sh0, true));
         snapshot.SetResource(nrd::ResourceType::OUT_SPEC_SH1, image_resource(resources->output_specular_sh1, true));
 
-        nri::CommandBufferVKDesc command = {};
-        command.vkCommandBuffer = vk_command_buffer;
-        command.queueType = nri::QueueType::GRAPHICS;
-        context.integration.DenoiseVK(&kRelax, 1, command, snapshot);
+        WrappedFrame{backend, snapshot}.record(vk_command_buffer, context.width, context.height);
 
-        return 0;
+        return context.failed.load(std::memory_order_relaxed) ? -4 : 0;
+    } catch (const IntegrationError&) {
+        static_cast<Context*>(opaque)->failed.store(true, std::memory_order_relaxed);
+        return -4;
+    } catch (const std::bad_alloc&) {
+        static_cast<Context*>(opaque)->failed.store(true, std::memory_order_relaxed);
+        return -3;
     } catch (...) {
+        static_cast<Context*>(opaque)->failed.store(true, std::memory_order_relaxed);
         return -1;
     }
 }

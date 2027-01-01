@@ -42,6 +42,7 @@ impl Nrd {
             -1 => anyhow::bail!("nrd native exception"),
             -2 => anyhow::bail!("nrd invalid argument"),
             -3 => anyhow::bail!("nrd out of memory"),
+            -4 => anyhow::bail!("nrd integration failed; retire the context after GPU completion"),
             value => anyhow::bail!("nrd failed with result {value}"),
         }
     }
@@ -147,7 +148,9 @@ impl Nrd {
     /// All images must belong to this instance's device and remain alive until execution completes.
     /// Transition them to their declared layouts and synchronize prior writes for compute shader
     /// sampled reads (inputs) or storage reads/writes (outputs) before NRD executes.
-    /// NRD restores the declared layouts after its dispatches.
+    /// NRD restores the declared layouts after successful dispatches. A native failure
+    /// can interrupt recording. Discard that command buffer without submitting it and
+    /// shut down the context after prior work completes.
     /// Before each call, retire all older work according to
     /// [`crate::QUEUED_EVALUATIONS`], counting every call including errors, not
     /// `frame.frame_index`. Do not infer native slot indices from this count.

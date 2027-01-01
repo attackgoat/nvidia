@@ -4,6 +4,9 @@
 
 - **Breaking:** Update the optional `vk-graph` adapter from 0.14.7 to 0.15.
 - Update NRD to `4.18.0` with NRI `v191`.
+- Return native integration failures to the caller instead of triggering NRI's
+  default debugger trap. Retire the failed context after GPU completion. The
+  `.nrderr` section of linked PE and ELF executables identifies this policy.
 
 Publication is pending the crates.io release of `vk-graph` 0.15 and completion
 of the release gates.
